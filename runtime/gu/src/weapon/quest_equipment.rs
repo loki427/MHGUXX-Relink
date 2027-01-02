@@ -1,5 +1,5 @@
 //! GU equipment owned by an expanded quest hunter.
-use super::{gu, party, profile, read, records, resource, set};
+use super::{gu, inventory, party, profile, read, records, resource, set};
 use alloc::{boxed::Box, collections::BTreeMap};
 use core::cell::UnsafeCell;
 use gu_bindings::sync::Shared;
@@ -115,7 +115,20 @@ unsafe fn create_hunter(manager: u32, slot: u32, kind: u32, source: u32) -> u32 
         }
         return original!(manager, slot, kind, source);
     }
-    let plan = party::consume(manager, slot, source);
+    let mut plan = party::consume(manager, slot, source);
+    // Offline helper actors are created from a copied member-data record. When
+    // that record names a registered independent content weapon, give the
+    // helper a host-owned cEquip and an Assist plan. The local slot, connected
+    // peers and native/custom weapons keep their existing paths.
+    if plan.is_none()
+        && kind == 0
+        && slot < 4
+        && !unsafe { crate::gu::online() }
+        && !unsafe { party::is_local_slot(slot) }
+        && let Some(weapon) = unsafe { helper_weapon(source) }
+    {
+        plan = party::assist_plan(weapon);
+    }
     let weapon = match plan {
         Some(plan) => plan.weapon,
         None => unsafe {
@@ -208,4 +221,28 @@ pub(super) fn install(base: u32) {
     install!(base, create_hunter);
     install!(base, bind_equipment);
     install!(base, destroy_hunter);
+}
+
+// The helper member-data/cEquip layout stores the weapon record at +24:
+// kind and upgrade bits in the low u16, equipment ID in the next u16.
+unsafe fn helper_weapon(source: u32) -> Option<records::DisplayEquipment> {
+    if source == 0 {
+        return None;
+    }
+    let header = unsafe { read::<u16>(source, 24 + 4) };
+    let id = unsafe { read::<u16>(source, 24 + 6) };
+    let upgrade = (header >> 5) & 31;
+    let definition = inventory::definition(id)?;
+    if definition.native.is_some() || definition.kind.ranged || definition.entry.is_none() {
+        return None;
+    }
+    let entry = definition.entry?;
+    // Independent content equipment carries its own registered type/style.
+    // The member-data class byte may remain a native carrier (for example a
+    // blademaster Great Sword) so GU never has to interpret the custom type ID;
+    // the host-owned cEquip installed below supplies the real style/equipment.
+    if entry.kind.is_none() {
+        return None;
+    }
+    records::DisplayEquipment::registered(id, upgrade)
 }

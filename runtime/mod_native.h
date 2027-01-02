@@ -512,6 +512,29 @@ RM_NATIVE_EXPORT int rm_mod_ready_v1(const RmHostApi *api, const char *id);
 // rm_mod_state_v1: fill RmModStateV1 (state/stage/reason). Returns 0 ok, -1 invalid arguments.
 RM_NATIVE_EXPORT int rm_mod_state_v1(const RmHostApi *api, const char *id, RmModStateV1 *out);
 
+// Optional rm_native_equipment_catalog_v1: enumerate registered independent
+// content weapons (for example a weapon registered by another mod). Rows are
+// value-only UTF-8 copies. COUNTS returns the current row count; AT returns
+// one row by zero-based index. The list is stable for that call and reflects
+// all registrations already applied by the host. Older hosts lack the symbol.
+#define RM_EQUIPMENT_CATALOG_V1 1u
+enum { RM_EQUIPMENT_COUNT = 1u, RM_EQUIPMENT_AT = 2u, RM_EQUIPMENT_PLAYER = 3u };
+typedef struct RmEquipmentCatalogV1 {
+    uint32_t size;        // in: sizeof(RmEquipmentCatalogV1)
+    uint32_t version;     // in: RM_EQUIPMENT_CATALOG_V1
+    uint32_t op;          // in: RM_EQUIPMENT_COUNT | RM_EQUIPMENT_AT | RM_EQUIPMENT_PLAYER
+    uint32_t index;       // in: AT row index
+    uint32_t count;       // out: total registered rows
+    uint32_t id;          // out: equipment ID
+    uint32_t weapon;      // out: registered independent weapon type ID
+    uint32_t style;       // out: owning style ID
+    uint32_t max_level;   // out: highest upgrade level (0-based)
+    uint32_t upgrade;     // out: equipped upgrade for PLAYER; 0 for AT
+    char name[96];        // out: equipment name, UTF-8, NUL-terminated
+    char weapon_name[64]; // out: weapon type name, UTF-8, NUL-terminated
+} RmEquipmentCatalogV1;
+typedef int (*RmNativeEquipmentCatalogFnV1)(const RmHostApi *api, RmEquipmentCatalogV1 *row);
+
 #ifdef __cplusplus
 }
 #endif

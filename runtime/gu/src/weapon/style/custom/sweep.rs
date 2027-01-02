@@ -183,7 +183,8 @@ pub(super) unsafe extern "C" fn expand(owner: u32, address: u32) -> u32 {
     };
     let current = unsafe { action::current(owner) };
     let packed = actor.packed_motion();
-    let active = BATTLE.with(|s| {
+    let active = BATTLE.with(|all| {
+        let s = all.get_mut(&owner)?;
         let run = s.running.as_ref()?;
         if s.owner != (owner, program.style.id)
             || current != (action::GROUP, action::slot(run.id))
@@ -218,8 +219,12 @@ pub(super) unsafe extern "C" fn expand(owner: u32, address: u32) -> u32 {
                     .chain(s.axes.iter().flatten())
                     .all(|x| x.is_finite())
         });
-    BATTLE.with(|s| {
-        if let Some(slot) = s.running.as_mut().and_then(|r| r.sweeps[hand].as_mut()) {
+    BATTLE.with(|all| {
+        if let Some(slot) = all
+            .get_mut(&owner)
+            .and_then(|s| s.running.as_mut())
+            .and_then(|r| r.sweeps[hand].as_mut())
+        {
             slot.previous = now;
         }
     });

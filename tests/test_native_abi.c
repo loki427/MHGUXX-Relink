@@ -17,6 +17,17 @@
 #include "mod_native_touch.h"
 #include "mod_native_touch_stream.h"
 
+_Static_assert(RM_EQUIPMENT_CATALOG_V1 == 1u, "equipment catalog version");
+_Static_assert(RM_EQUIPMENT_COUNT == 1u && RM_EQUIPMENT_AT == 2u && RM_EQUIPMENT_PLAYER == 3u,
+               "equipment catalog operations");
+_Static_assert(sizeof(RmEquipmentCatalogV1) == 200 &&
+               offsetof(RmEquipmentCatalogV1, name) == 40 &&
+               offsetof(RmEquipmentCatalogV1, weapon_name) == 136,
+               "equipment catalog v1 layout");
+_Static_assert(sizeof(((RmEquipmentCatalogV1 *)0)->name) == 96 &&
+               sizeof(((RmEquipmentCatalogV1 *)0)->weapon_name) == 64,
+               "equipment catalog v1 name buffers");
+
 #if defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64)
 _Static_assert(sizeof(RmTownV1) == 200 && offsetof(RmTownV1, key) == 24 &&
                offsetof(RmTownV1, name) == 120, "offline town v1");

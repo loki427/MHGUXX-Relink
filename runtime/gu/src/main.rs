@@ -94,3 +94,102 @@ unsafe extern "C" fn gu_compat(commit: u32) -> u32 {
     }
     0
 }
+
+// Host-side optional equipment catalog (rm_native_equipment_catalog_v1).
+// Rows describe only registered independent content weapons. Names are
+// UTF-8, NUL-terminated and truncated to fit the fixed row. The host passes
+// a guest pointer to the row buffer; index >= count only returns the count.
+#[repr(C)]
+struct EquipmentRow {
+    id: u32,
+    weapon: u32,
+    style: u32,
+    max_level: u32,
+    upgrade: u32,
+    name: [u8; 96],
+    weapon_name: [u8; 64],
+}
+
+fn fill_equipment_row(
+    out: &mut EquipmentRow,
+    id: u32,
+    weapon: u32,
+    style: u32,
+    max_level: u32,
+    upgrade: u32,
+    name: &[u8],
+    weapon_name: &[u8],
+) {
+    out.id = id;
+    out.weapon = weapon;
+    out.style = style;
+    out.max_level = max_level;
+    out.upgrade = upgrade;
+    out.name = [0; 96];
+    out.weapon_name = [0; 64];
+    let n = name.len().min(95);
+    out.name[..n].copy_from_slice(&name[..n]);
+    let w = weapon_name.len().min(63);
+    out.weapon_name[..w].copy_from_slice(&weapon_name[..w]);
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gu_equipment_catalog(index: u32, out: *mut EquipmentRow) -> u32 {
+    if index == u32::MAX {
+        // Current local hunter's equipped independent content weapon. The
+        // normal inventory row and the player's member-data record cannot
+        // identify these: the host resolves the real ID through its cEquip
+        // record table (the same path smithy/status UI uses).
+        let Some(current) = (unsafe { crate::weapon::inventory::equipment_current() }) else {
+            return 0;
+        };
+        if !out.is_null() {
+            let mut value = EquipmentRow {
+                id: 0,
+                weapon: 0,
+                style: 0,
+                max_level: 0,
+                upgrade: 0,
+                name: [0; 96],
+                weapon_name: [0; 64],
+            };
+            fill_equipment_row(
+                &mut value,
+                u32::from(current.id),
+                u32::from(current.weapon),
+                current.style,
+                u32::from(current.max_level),
+                u32::from(current.upgrade),
+                current.name.to_bytes(),
+                current.weapon_name.to_bytes(),
+            );
+            unsafe { out.write(value) };
+        }
+        return 1;
+    }
+    let rows = weapon::inventory::equipment_catalog();
+    if !out.is_null() && (index as usize) < rows.len() {
+        let row = &rows[index as usize];
+        let mut value = EquipmentRow {
+            id: 0,
+            weapon: 0,
+            style: 0,
+            max_level: 0,
+            upgrade: 0,
+            name: [0; 96],
+            weapon_name: [0; 64],
+        };
+        fill_equipment_row(
+            &mut value,
+            u32::from(row.id),
+            u32::from(row.weapon),
+            row.style,
+            u32::from(row.max_level),
+            0,
+            row.name.to_bytes(),
+            row.weapon_name.to_bytes(),
+        );
+        unsafe { out.write(value) };
+    }
+    rows.len() as u32
+}

@@ -359,6 +359,80 @@ pub(crate) fn definition(id: u16) -> Option<RegisteredEquipment> {
     EQUIPMENT.with(|m| m.get(&id).copied())
 }
 
+pub(crate) struct CatalogRow {
+    pub id: u16,
+    pub weapon: u16,
+    pub style: u32,
+    pub max_level: u16,
+    pub name: &'static CStr,
+    pub weapon_name: &'static CStr,
+}
+
+// Registered independent content weapons only. The catalog is sorted by
+// weapon type and ID so a mod can present a stable list without knowing any
+// particular equipment ID in advance.
+pub(crate) fn equipment_catalog() -> alloc::vec::Vec<CatalogRow> {
+    let mut rows = EQUIPMENT
+        .with(|m| {
+            m.values()
+                .filter_map(|row| {
+                    let entry = row.entry?;
+                    if row.native.is_some() || row.custom.is_none() {
+                        return None;
+                    }
+                    let kind = entry.kind?;
+                    Some(CatalogRow {
+                        id: row.equipment.id.get(),
+                        weapon: kind.id.get(),
+                        style: entry.style.id,
+                        max_level: row.max_upgrade(),
+                        name: row.name,
+                        weapon_name: entry.weapon_name?,
+                    })
+                })
+                .collect::<alloc::vec::Vec<_>>()
+        });
+    rows.sort_by_key(|row| (row.weapon, row.id));
+    rows
+}
+
+pub(crate) struct CurrentEquipment {
+    pub id: u16,
+    pub weapon: u16,
+    pub style: u32,
+    pub max_level: u16,
+    pub upgrade: u16,
+    pub name: &'static CStr,
+    pub weapon_name: &'static CStr,
+}
+
+// The local hunter's live independent content weapon. Native equipment stays
+// on GU's own record path and returns None here.
+pub(crate) unsafe fn equipment_current() -> Option<CurrentEquipment> {
+    // The save-side equipped instance is available before the in-quest
+    // equipment manager has finished installing (for example while helpers
+    // are being created). selected_item() additionally requires the live
+    // hunter manager and therefore can still be absent in that window.
+    let (item, definition) = CHARACTER
+        .with(|prefs| prefs.equipment_box.equipped)
+        .and_then(owned_equipment)
+        .or_else(selected_item)?;
+    if definition.native.is_some() {
+        return None;
+    }
+    let entry = definition.entry?;
+    let kind = entry.kind?;
+    Some(CurrentEquipment {
+        id: item.equipment.get(),
+        weapon: kind.id.get(),
+        style: entry.style.id,
+        max_level: definition.max_upgrade(),
+        upgrade: item.upgrade,
+        name: entry.name.as_c_str(),
+        weapon_name: entry.weapon_name?,
+    })
+}
+
 extern "C" fn grant(weapon: u16) -> u32 {
     if definition(weapon).is_none() || !crate::save::character_loaded() {
         return 0;

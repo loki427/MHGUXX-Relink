@@ -22,6 +22,7 @@ pub(super) struct Plan {
     pub entry: Option<&'static style::Entry>,
     pub config: Simulation,
     staged: bool,
+    pub assist: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -69,7 +70,11 @@ impl Slot {
             && self.actor == actor
             && self.plan.is_some()
         {
-            Role::Simulated
+            if self.plan.is_some_and(|p| p.assist) {
+                Role::Assist
+            } else {
+                Role::Simulated
+            }
         } else {
             Role::Remote
         };
@@ -121,6 +126,37 @@ pub(super) fn controlled(actor: u32) -> Option<Member> {
 
 pub(super) fn simulated(actor: u32) -> bool {
     find(actor).is_some_and(|m| m.role == Role::Simulated)
+}
+
+pub(super) fn assist(actor: u32) -> bool {
+    find(actor).is_some_and(|m| m.role == Role::Assist)
+}
+
+// A helper actor is any other quest roster slot created while offline. The
+// local hunter keeps its normal equipment/style path.
+pub(super) unsafe fn is_local_slot(slot: u32) -> bool {
+    let session = unsafe { read::<u32>(gu_bindings::memory::text(), 0x188ca48) };
+    session != 0 && unsafe { gu!(0x3f8398, session) } == slot
+}
+
+// Build a host-owned plan for a helper whose member-data weapon record names
+// a registered independent content weapon. The caller constructs cEquip with
+// Equipment::new and attaches this plan when the factory binds the actor.
+pub(super) fn assist_plan(weapon: records::DisplayEquipment) -> Option<Plan> {
+    let entry = weapon.definition.entry?;
+    if weapon.definition.native.is_some()
+        || weapon.definition.kind.ranged
+        || entry.kind.is_none()
+    {
+        return None;
+    }
+    Some(Plan {
+        weapon: Some(weapon),
+        entry: Some(entry),
+        config: Simulation::default(),
+        staged: false,
+        assist: true,
+    })
 }
 
 pub(super) fn simulated_slot(index: usize) -> bool {

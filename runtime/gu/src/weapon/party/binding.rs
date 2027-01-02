@@ -172,6 +172,7 @@ fn plan(source: u32, config: Simulation, staged: bool) -> Option<Plan> {
         entry,
         config,
         staged,
+        assist: false,
     })
 }
 

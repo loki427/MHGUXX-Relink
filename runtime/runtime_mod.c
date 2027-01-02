@@ -40,6 +40,7 @@
 #include "mod_native_call.h"
 #include "mod_native_touch.h"
 #include "mod_native_touch_stream.h"
+#include "equipment_query.h"
 #include "touch_track.h"
 #include "touch_buttons.h"
 #include "runtime_render_hooks.h"
@@ -6503,6 +6504,41 @@ int rm_host_catalog(RmMod *m, RmCatalogV1 *r) {
 RM_NATIVE_EXPORT int rm_native_catalog_v1(const RmHostApi *api, RmCatalogV1 *row) {
     RmMod *m = g_native_running;
     return m && api && m->native_api == api ? rm_host_catalog(m, row) : -1;
+}
+
+// Optional, additive export: enumerate registered independent content
+// equipment. Like other game queries it is valid on the game thread and
+// returns -1 if the GU image is not ready or the caller context is wrong.
+RM_NATIVE_EXPORT int rm_native_equipment_catalog_v1(const RmHostApi *api, RmEquipmentCatalogV1 *row) {
+    RmMod *m = native_api_mod(api);
+    if (!m || !row || row->size != sizeof *row || row->version != RM_EQUIPMENT_CATALOG_V1) return -1;
+    Cpu *cpu = guest_current();
+    if (!cpu) return -1;
+    GuEquipmentRow guest;
+    if (row->op == RM_EQUIPMENT_COUNT) {
+        row->count = gu_equipment_row(cpu, 0, NULL, 0);
+        return 0;
+    }
+    memset(&guest, 0, sizeof guest);
+    if (row->op == RM_EQUIPMENT_PLAYER) {
+        uint32_t count = gu_equipment_row(cpu, UINT32_MAX, &guest, sizeof guest);
+        row->count = count;
+        if (!count) return 0; // no independent content weapon currently equipped
+    } else if (row->op == RM_EQUIPMENT_AT) {
+        uint32_t count = gu_equipment_row(cpu, row->index, &guest, sizeof guest);
+        row->count = count;
+        if (row->index >= count) return -1;
+    } else {
+        return -1;
+    }
+    row->id = guest.id;
+    row->weapon = guest.weapon;
+    row->style = guest.style;
+    row->max_level = guest.max_level;
+    row->upgrade = guest.upgrade;
+    memcpy(row->name, guest.name, sizeof row->name);
+    memcpy(row->weapon_name, guest.weapon_name, sizeof row->weapon_name);
+    return 0;
 }
 
 RM_NATIVE_EXPORT int rm_native_content_claim_v1(const RmHostApi *api, const RmNativeContentClaimV1 *spec) {

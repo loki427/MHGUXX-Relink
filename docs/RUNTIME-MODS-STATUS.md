@@ -6,6 +6,8 @@
 > [`RUNTIME-MODS-GUIDE.md`](RUNTIME-MODS-GUIDE.md)，路线图见 [`RUNTIME-MODS-ROADMAP.md`](RUNTIME-MODS-ROADMAP.md)，
 > 实机证据见 [`evidence/README.md`](evidence/README.md)。
 
+> **2027-01-03（离线帮手与独立内容装备的通用宿主支持）**：新增内部 `Role::Assist`，离线非本地槽位创建猎人时按运行时装备注册表识别独立内容装备并由宿主建立 cEquip；自定义风格 `Battle`/扫掠状态改为按 actor 隔离，离线帮手可执行内容动作并回充通用狩技槽。新增可选导出 `rm_native_equipment_catalog_v1`（COUNT/AT/PLAYER，200 B；`RmHostApi` v13/v17/v18 与导出表槽位不变，导出 73 → **74**），供任意队友模组枚举任意内容模组注册的装备；没有硬编码模组名或装备 ID。`test-helper-runtime` 66 项、`check_host_symbols` 74/74、`test-native-abi` 通过；GU 1.4.0 等价源码树实机验证双助手独立能量/动作，未在最新基线重跑实机，未验证其他模组组合、联机、Android/OHOS。见[接口与边界](RUNTIME-MODS-HELPERS.md)和[证据](evidence/2027-01-03-helper-runtime.md)。
+
 > **2027-01-02（V18 B1.2b W8 剩余：`identity.unresolved` 跨模组只读引用解析；仅离线）**：`runtime/runtime_mod_report.inc` 在 `report_identity_snapshot()` 中只读扫描 `content_meta.online`（`requires`/`optional`），按逻辑键（含 `aliases`）优先、唯一数字回退（含 `legacy_ids` 与活动 claim）解析跨模组引用，未解出项输出 `{source, scope, severity, category, key, id, reason}`（`missing`/`disabled`/`orphan`/`conflict`/`ambiguous`），全解出或无声明时仍保持 `"unresolved":[]`，绝不改写 `mapping.json`；`sdk/runtime-mod/rmod_compat.py` 同步校验结构并保留非空 warning；`test-runtime-mod` 双后端 **3540/0**、`test_rmod_compat` 35 OK、`make ci` 与 `make -j` 全通过；**不改 ABI（v18 1016 B）/导出（73）/报告 schema（2）**。详见 [证据](evidence/2027-01-02-abi-v18-w8-unresolved.md)。
 
 > **2027-01-02（可选扩展 CustomQuestCommission）**：修复任务选择覆盖、重复结算和跨角色进度残留。[离线回归](evidence/2027-01-02-cqc-regressions.md)仅覆盖 Linux 模拟宿主，未验证实机；不改变 Relink 宿主 ABI。

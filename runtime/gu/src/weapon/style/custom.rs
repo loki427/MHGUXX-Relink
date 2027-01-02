@@ -11,7 +11,7 @@ use alloc::{
     vec::Vec,
 };
 use gu_bindings::{
-    combat::hit::{self, HitHooks, HitPolicy},
+    combat::{damage::HunterDamage, hit::{self, HitContext, HitHooks, HitPolicy}},
     hunter,
     motion::MotionFrame,
     sync::Shared,
@@ -23,6 +23,28 @@ use gu_bindings::{
     },
 };
 use serde::Deserialize;
+
+// Native weapon hits credit Hunter Art gauge through GU's hit pipeline. A
+// custom independent weapon has no native style row, so its confirmed damage
+// did not reach the helper's native Art slots. Award the accepted damage back
+// to an offline assist helper only. The local hunter and native weapon helpers
+// keep their original attribution, and online peers are never touched.
+extern "C" fn assist_hit_art_gauge(context: &HitContext, damage: &HunterDamage) {
+    let actor = context.actor;
+    if actor == 0
+        || damage.amount == 0
+        || unsafe { online() }
+        || !crate::weapon::party::assist(actor)
+    {
+        return;
+    }
+    unsafe {
+        let flags = read::<u32>(actor, 5068);
+        set(actor, 5068, flags | 1);
+        gu_bindings::equipment::traits::combat_fx::add_art_gauge(actor, damage.amount as i32);
+        set(actor, 5068, flags);
+    }
+}
 
 pub(super) mod network;
 pub(crate) mod projectile;
@@ -108,8 +130,8 @@ impl Hit {
         let track = blade
             .zip(shape.as_ref())
             .map(|(b, s)| unsafe { sweep::Track::new(b, actor, hand, s.as_raw()) });
-        BATTLE.with(|s| {
-            if let Some(run) = s.running.as_mut() {
+        BATTLE.with(|all| {
+            if let Some(run) = all.get_mut(&actor).and_then(|s| s.running.as_mut()) {
                 run.sweeps[hand] = track;
             }
         });
@@ -451,19 +473,19 @@ pub(crate) fn install(
     paths: Vec<CString>,
     sync: Option<u8>,
 ) -> Result<(), &'static str> {
-    if moves
+    let has_sweeps = moves
         .iter()
         .flat_map(|m| &m.hits)
-        .any(|h| h.sweep.is_some())
-        && !hit::bind(
-            style.id,
-            &HitHooks {
-                expand: Some(sweep::expand),
-                ..HitHooks::default()
-            },
-        )
-    {
-        return Err("failed to bind blade sweep");
+        .any(|h| h.sweep.is_some());
+    if !hit::bind(
+        style.id,
+        &HitHooks {
+            expand: if has_sweeps { Some(sweep::expand) } else { None },
+            on_damage: Some(assist_hit_art_gauge),
+            ..HitHooks::default()
+        },
+    ) {
+        return Err("failed to bind custom hit hooks");
     }
     if sync.is_some() && !network::bind(style.id) {
         return Err("failed to bind peer playback");
@@ -488,7 +510,15 @@ pub(crate) fn install(
 
 impl Program {
     pub(super) unsafe fn playable(&self, actor: u32) -> bool {
-        unsafe { actor != 0 && local_hunter() == actor && (self.sync.is_some() || !online()) }
+        if actor == 0 {
+            return false;
+        }
+        if unsafe { local_hunter() } == actor {
+            return self.sync.is_some() || !unsafe { online() };
+        }
+        // Offline helper actors use the same content program but have their own
+        // per-actor Battle/Running state below. Online peers never take this path.
+        crate::weapon::party::assist(actor) && !unsafe { online() }
     }
 }
 
@@ -514,17 +544,25 @@ struct Battle {
     sp: u8,
     charge: [u16; 3],
 }
-static BATTLE: Shared<Battle> = Shared::new(Battle {
-    owner: (0, 0),
-    running: None,
-    slots: [0; 3],
-    sp: 0,
-    charge: [0; 3],
-});
+// The local hunter and any offline assist helpers advance independently. The
+// owner field still records (actor, style) so a style change resets that actor.
+static BATTLE: Shared<BTreeMap<u32, Battle>> = Shared::new(BTreeMap::new());
+
+fn update_battle<T>(actor: u32, f: impl FnOnce(&mut Battle) -> T) -> T {
+    BATTLE.with(|all| f(all.entry(actor).or_default()))
+}
+
+fn clear_running(actor: u32) {
+    BATTLE.with(|all| {
+        if let Some(s) = all.get_mut(&actor) {
+            s.running = None;
+        }
+    });
+}
 
 pub(crate) fn reset() {
     projectile::reset();
-    BATTLE.with(|s| *s = Battle::default());
+    BATTLE.with(|all| all.clear());
 }
 
 pub(super) fn begin_hunt(actor: u32) {
@@ -620,7 +658,7 @@ impl Program {
         let eq = unsafe { read(actor, 5060) };
         let slots = self.slots(eq);
         let sp = self.sp_mask(eq, slots);
-        BATTLE.with(|s| {
+        update_battle(actor, |s| {
             if s.owner != (actor, self.style.id) || slots != s.slots || sp != s.sp {
                 *s = Battle {
                     owner: (actor, self.style.id),
@@ -818,7 +856,7 @@ impl Program {
     unsafe fn hits(&self, actor: u32, m: &'static Move, frame: f32) {
         // The same motion frame can be sampled repeatedly during hitstop, or skipped at high rates.
         let range = BATTLE.with(|s| {
-            let Some(run) = s.running.as_mut() else {
+            let Some(run) = s.get_mut(&actor).and_then(|b| b.running.as_mut()) else {
                 return 0..0;
             };
             let first = run.next_hit;
@@ -921,7 +959,7 @@ pub(crate) unsafe extern "C" fn update(actor: u32, _: &Input) -> u32 {
         let commands =
             input::commands_enabled(actor) && !input::item_selector_owns_buttons(actor, &pad);
         let Some(id) = action::custom_id(current.0, current.1) else {
-            BATTLE.with(|s| s.running = None);
+            clear_running(actor);
             let falling = current == (4, 14);
             if (!movement::ground_idle(current) && !falling)
                 || !commands
@@ -956,7 +994,7 @@ pub(crate) unsafe extern "C" fn update(actor: u32, _: &Input) -> u32 {
         };
         let Some(m) = p.get(id) else { return PASS };
         if !can_act(actor, m.air.is_some() && !action::waiting_to_start(actor)) {
-            BATTLE.with(|s| s.running = None);
+            clear_running(actor);
             if !action::forced(actor) && hunter::is_alive(actor) {
                 action::abort_weapon_motion(actor);
             }
@@ -981,7 +1019,7 @@ pub(crate) unsafe extern "C" fn update(actor: u32, _: &Input) -> u32 {
                 && clock.frame >= run.frame)
                 .then_some((run.frame, run.velocity))
         }) else {
-            BATTLE.with(|s| s.running = None);
+            clear_running(actor);
             action::abort_weapon_motion(actor);
             return 0;
         };
@@ -1000,8 +1038,8 @@ pub(crate) unsafe extern "C" fn update(actor: u32, _: &Input) -> u32 {
                 return 0;
             }
             landed = step.landed;
-            BATTLE.with(|s| {
-                if let Some(run) = &mut s.running {
+            BATTLE.with(|all| {
+                if let Some(run) = all.get_mut(&actor).and_then(|s| s.running.as_mut()) {
                     run.velocity = step.velocity;
                 }
             });
@@ -1016,7 +1054,7 @@ pub(crate) unsafe extern "C" fn update(actor: u32, _: &Input) -> u32 {
         if landed || clock.complete() || clock.frame >= m.end.into() {
             // A ground follow-up must never start in midair. Give unfinished drops back to GU.
             if m.air.is_some() && !landed {
-                BATTLE.with(|s| s.running = None);
+                clear_running(actor);
                 action::abort_weapon_motion(actor);
                 return 0;
             }
@@ -1028,7 +1066,7 @@ pub(crate) unsafe extern "C" fn update(actor: u32, _: &Input) -> u32 {
             {
                 return 0;
             }
-            BATTLE.with(|s| s.running = None);
+            clear_running(actor);
             action::finish_weapon_state(actor);
         } else if commands {
             if m.art_cancel.is_some_and(|f| clock.frame >= f32::from(f)) && p.activate(actor) {

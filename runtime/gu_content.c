@@ -8,6 +8,7 @@
 #include "forge.h"
 #include "config.h"
 #include "interp.h"
+#include "equipment_query.h"
 #include "runtime_mod_internal.h"
 
 #ifdef _WIN32
@@ -27,9 +28,10 @@ extern const unsigned char relink_gu[], relink_gu_end[];
 
 // layout.ld; code, data, bss and original-call slots are outside the heap and module ranges.
 _Static_assert(GU_CONTENT_BASE >= PLUGIN2_END && GU_CONTENT_END < GUEST_SPACE, "GU content region");
-static struct { uint32_t magic, start, apply, end, text_end, test, compat, trace, op, actor_style, town; } image;
+static struct { uint32_t magic, start, apply, end, text_end, test, compat, trace, op, actor_style, town, equipment_catalog; } image;
 static bool shared_sdk, committed;
 static uint32_t text, scratch;
+static uint32_t equipment_scratch;
 #define APP_RUN (text + 0xb8692cu)
 #define FILE_LIMIT (2u << 20)
 
@@ -580,7 +582,8 @@ void gu_content_init(void) {
     if (image.magic != 0x31475552 || image.end > GU_CONTENT_TRAMP || image.end <= GU_CONTENT_BASE ||
         size > image.end - GU_CONTENT_BASE || image.text_end > GU_CONTENT_BASE + size || image.test ||
         !in_text(image.start) || !in_text(image.apply) || !in_text(image.compat) || !in_text(image.trace) ||
-        !in_text(image.op) || !in_text(image.actor_style) || !in_text(image.town))
+        !in_text(image.op) || !in_text(image.actor_style) || !in_text(image.town) ||
+        !in_text(image.equipment_catalog))
         FATAL("invalid GU content adapter\n");
     uint32_t services[] = {loader_find_symbol("memalign"), loader_find_symbol("free"),
         hle_register("gu:attach", gu_attach), hle_register("gu:log", gu_log),
@@ -590,7 +593,8 @@ void gu_content_init(void) {
         hle_register("gu:town_key", gu_town_key),
         hle_register("gu:registration", gu_registration)};
     scratch = hle_try_alloc(RM_CONTENT_BATCH_MAX + sizeof services);
-    if (!services[0] || !services[1] || !scratch ||
+    equipment_scratch = hle_try_alloc(sizeof(GuEquipmentRow));
+    if (!services[0] || !services[1] || !scratch || !equipment_scratch ||
         !fnhook_set_outer(APP_RUN, hle_register("gu:run", app_run))) {
         LOG("[gu] startup unavailable: check GU 1.4.0 and runtime limits\n");
         runtime_mods_content_drain(NULL, NULL);
@@ -602,4 +606,24 @@ void gu_content_init(void) {
     memset(G2H(GU_CONTENT_BASE + size), 0, image.end - GU_CONTENT_BASE - size);
     kernel_map_region(GU_CONTENT_TRAMP, GU_CONTENT_END - GU_CONTENT_TRAMP, 3, 5);
     interp_add_range(GU_CONTENT_BASE, image.text_end);
+}
+
+// Called through the optional rm_native_equipment_catalog_v1 export. The
+// guest-side catalog is a BTreeMap in the GU image, so read it through a
+// tiny guest scratch row rather than exposing host pointers to the game.
+uint32_t gu_equipment_row(struct Cpu *cpu, uint32_t index, void *out, uint32_t size) {
+    if (!cpu || !image.equipment_catalog || !equipment_scratch) return 0;
+    Cpu saved = *cpu;
+    memset(G2H(equipment_scratch), 0, sizeof(GuEquipmentRow));
+    cpu->r[0] = index;
+    cpu->r[1] = equipment_scratch;
+    guest_call(cpu, image.equipment_catalog);
+    uint32_t count = cpu->r[0];
+    // index == UINT32_MAX is the PLAYER sentinel: the guest writes the one
+    // equipped row and returns 1. For AT, only a row inside count is valid.
+    uint32_t valid = index == 0xFFFFFFFFu ? (count > 0) : (index < count);
+    if (out && size >= sizeof(GuEquipmentRow) && valid)
+        memcpy(out, G2H(equipment_scratch), sizeof(GuEquipmentRow));
+    *cpu = saved;
+    return count;
 }

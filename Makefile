@@ -745,10 +745,14 @@ test-audio-pack:
 
 # Layout guard for the native RmHostApi table (external Win64 native mods such as Anime Toon hard-check it).
 .PHONY: test-native-abi
-test-native-abi:
+test-native-abi: test-helper-runtime
 	@mkdir -p $(O)/settings-test
 	$(CC) -O2 -Iruntime tests/test_native_abi.c -o $(O)/settings-test/test-native-abi$(if $(filter windows,$(PLATFORM)),.exe)
 	$(O)/settings-test/test-native-abi$(if $(filter windows,$(PLATFORM)),.exe)
+
+.PHONY: test-helper-runtime
+test-helper-runtime:
+	python3 tests/test_helper_runtime.py
 
 .PHONY: test-runtime-mods
 test-runtime-mods: test-rmod-sdk test-runtime-mod test-settings-panel test-settings-locale test-mod-shaders test-probe-worker

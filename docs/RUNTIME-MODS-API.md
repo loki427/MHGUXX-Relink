@@ -1873,6 +1873,10 @@ These optional exports are independent of the frozen Native API v17 table (see `
 **V18 B1.1 (2026-12-31)**: the host still supports the v17/v13 views unchanged and now also the 1016-byte v18 table
 (§11). V18 adds two independent optional exports, `rm_mod_ready_v1` and `rm_mod_state_v1` (export count 67 → **69**);
 they are available on v18 hosts and resolved by name like the exports below. `rm_native_lookup` works for v17 mods too.
+The generic offline-helper/equipment catalogue export `rm_native_equipment_catalog_v1` is another optional,
+name-resolved export added after that snapshot (current export count **74**; the v13/v17/v18 `RmHostApi`
+table and its slots are unchanged). It lets any teammate mod enumerate independent content equipment registered
+by any content mod. Contract, ownership and limits: [RUNTIME-MODS-HELPERS.md](RUNTIME-MODS-HELPERS.md).
 For v17 mods include [mod_native_lookup.h](../runtime/mod_native_lookup.h) and call `rm_native_lookup(api, name)`
 during initialization. On Android, SDL may load the host locally. The helper finds the module supplying
 `api->asset_read`, reopens only an already loaded handle, and checks the symbol belongs to that module.

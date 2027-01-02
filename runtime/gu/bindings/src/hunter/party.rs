@@ -14,6 +14,9 @@ pub enum Role {
     Remote,
     Player,
     Simulated,
+    /// Offline quest-slot helper driven by a mod; owns a content style/equipment
+    /// but does not use the host input poll or become a player.
+    Assist,
 }
 
 impl Role {

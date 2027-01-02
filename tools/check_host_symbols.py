@@ -79,6 +79,8 @@ EXPORTS += ["rm_native_guest_arena_stats", "rm_native_query_interface",
             "rm_native_guest_call_raw_v1", "rm_native_call_frame_v1"]
 # v18 readiness/state independent exports (host readiness queries; not table slots).
 EXPORTS += ["rm_mod_ready_v1", "rm_mod_state_v1"]
+# Optional generic independent-content equipment query for offline helper mods.
+EXPORTS.append("rm_native_equipment_catalog_v1")
 
 
 class PE:
